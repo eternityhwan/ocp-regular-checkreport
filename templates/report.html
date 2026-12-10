@@ -1,39 +1,68 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenShift Health Check</title>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenShift 정기점검</title>
 <style>
-body{font:15px/1.55 system-ui,sans-serif;color:#172554;margin:24px auto;padding:0 12px;max-width:1200px}
-h1,h2,h3{margin-bottom:8px} table{border-collapse:collapse;width:100%;margin-bottom:20px}
+body{font:15px/1.55 system-ui,sans-serif;color:#16263b;margin:32px auto;padding:0 16px;max-width:1180px}
+h1,h2,h3{line-height:1.2} table{border-collapse:collapse;width:100%;margin-bottom:20px}
 th,td{text-align:left;vertical-align:top;border:1px solid #cbd5e1;padding:8px;overflow-wrap:anywhere}
-.FAIL{color:#991b1b;background:#fee2e2}.WARN{color:#854d0e;background:#fef3c7}
+th{background:#edf3f8}.FAIL{color:#991b1b;background:#fee2e2}.WARN{color:#854d0e;background:#fef3c7}
 .PASS{color:#166534;background:#dcfce7}.UNKNOWN,.NA{color:#475569;background:#e2e8f0}
-small,summary{color:#475569}code{overflow-wrap:anywhere}
-</style></head><body>
-<h1>OpenShift {{ '상세 기술 분석' if detailed else '정기점검 결과' }}</h1>
-<p>클러스터 {{ report.cluster }} · {{ report.started_at }} (UTC) · {{ report.ocp_version or 'OCP 버전 조회 불가' }}</p>
+.badge{font-weight:700;padding:3px 8px} summary{cursor:pointer} details{margin:10px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f9;padding:10px}
+dt{font-weight:700}dd{margin:0 0 7px} article{padding:12px 0;border-top:1px solid #cbd5e1}
+.scroll{overflow-x:auto}
+</style>
+</head><body>
+{% macro badge(status) -%}<span class="badge {{ status|replace('/','') }}">{{ status }}</span>{%- endmacro %}
+{% macro table(headers, rows) %}
+<div class="scroll"><table><thead><tr>{% for col in headers %}<th scope="col">{{ col }}</th>{% endfor %}</tr></thead>
+<tbody>{% for row in rows %}<tr>{% for col in row %}<td>{{ col }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+{% endmacro %}
+<h1>OpenShift {{ '상세 기술 보고서' if detailed else '정기점검 결과' }}</h1>
+<p>{{ badge(data.overall) }} · 클러스터 {{ report.cluster }} · OCP {{ report.ocp_version or 'UNKNOWN' }} · {{ local_time(report.started_at, data.zone) }}</p>
 {% if report.mode == 'fixture' %}<p><strong>가상 데이터로 생성한 예시입니다.</strong></p>{% endif %}
-<table><tr>{% for status in ['FAIL','WARN','UNKNOWN','PASS','N/A'] %}<th class="{{ status|replace('/','') }}">{{ status }}</th>{% endfor %}</tr>
-<tr>{% for status in ['FAIL','WARN','UNKNOWN','PASS','N/A'] %}<td>{{ report.summary.get(status,0) }}</td>{% endfor %}</tr></table>
-<p>조회 불가(UNKNOWN)는 확인이 필요한 항목입니다. 이전 실행 {{ report.comparison.previous or '없음' }}.</p>
-<h2>{{ '점검 세부 결과' if detailed else '주요 이상 항목' }}</h2>
-{% set rows = report.checks if detailed else report.checks|selectattr('status','in',['FAIL','WARN'])|list %}
-{% if rows %}
-<table><thead><tr><th>상태</th><th>항목 / 대상</th><th>판단 근거</th><th>원인 후보 및 대응</th></tr></thead><tbody>
-{% for row in rows %}
-<tr><td class="{{ row.status|replace('/','') }}">{{ row.status }}</td>
-<td><strong>{{ row.check }}</strong><br><small>{{ row.area }} · {{ row.target }}</small></td>
-<td>{{ data_text(row.evidence) }}</td>
-<td>{% if row.cause %}원인 후보 · {{ row.cause }}<br>{% endif %}
-{% if row.impact %}잠재 영향 · {{ row.impact }}<br>{% endif %}
-{% if row.action %}확인 및 대응 · {{ row.action }}<br>{% endif %}
-{% if detailed %}{% for cmd in row.commands %}<code>{{ cmd }}</code><br>{% endfor %}{% endif %}</td></tr>
-{% endfor %}</tbody></table>
-{% else %}<p>조회 범위에서 WARN·FAIL 항목이 분류되지 않았습니다.</p>{% endif %}
-{% if not detailed %}
-<details><summary>조회 불가 항목</summary><ul>
-{% for row in report.checks|selectattr('status','equalto','UNKNOWN') %}
-<li>{{ row.check }} {{ row.target }} · {{ data_text(row.evidence) }}</li>
-{% endfor %}</ul></details>
+<p>{% for status in labels %}{{ badge(status) }} {{ report.summary.get(status, 0) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+<h2>노드별 자원 사용률</h2>
+{% if data.resources %}{{ table(node_columns, data.resources) }}{% else %}<p>노드 조회 결과 없음</p>{% endif %}
+<h2>노드 OS 서비스</h2>
+{% if data.services %}{{ table(service_columns, data.services) }}{% else %}<p>서비스 조회 결과 없음</p>{% endif %}
+<h2>주요 컴포넌트 상태</h2>
+<div class="scroll"><table><thead><tr><th scope="col">점검 영역</th>{% for status in labels %}<th scope="col">{{ badge(status) }}</th>{% endfor %}</tr></thead>
+<tbody>{% for title, counts in data.sections %}<tr><th scope="row">{{ title }}</th>{% for count in counts %}<td>{{ count }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+{% if data.components %}{{ table(['Cluster Operator', '상태'], data.components) }}{% endif %}
+<h2>주요 장애 및 조치 권고</h2>
+{% for row in (data.issues if detailed else data.issues[:12]) %}
+<article><h3>{{ badge(row.status) }} {{ row.check }} {{ row.target }}</h3>
+<dl>{% for label, value in issue_fields(row, data.zone) %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></article>
+{% else %}<p>보고된 WARN/FAIL 없음</p>{% endfor %}
+{% if not detailed and data.issues|length > 12 %}<p>추가 WARN/FAIL {{ data.issues|length - 12 }}건은 상세 기술 보고서에 있습니다.</p>{% endif %}
+<h2>UNKNOWN 원인</h2>
+{% if data.unknown %}{{ table(['원인', '건수', '확인 방법'], data.unknown) }}{% else %}<p>보고된 UNKNOWN 없음</p>{% endif %}
+{% if detailed %}
+<details><summary>이벤트 이력 및 참고 그룹 ({{ data.history|length }})</summary>
+{% for row in data.history %}<article><h3>{{ row.check }} {{ row.target }}</h3><dl>
+{% for label, value in issue_fields(row, data.zone) %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+</dl></article>{% endfor %}</details>
+<details><summary>인증서 및 CSR 조회 결과</summary>
+{% for row in report.checks if row.area == 'certificates' %}
+<details><summary>{{ badge(row.status) }} {{ row.check }} {{ row.target }}</summary>
+<pre>{{ readable(row.evidence, data.zone) }}</pre></details>{% endfor %}</details>
+<details><summary>개별 점검 결과 ({{ report.checks|length }})</summary>
+{% for row in report.checks %}
+<details><summary>{{ badge(row.status) }} {{ row.area }} · {{ row.check }} {{ row.target }}</summary>
+{% if row.unknown_reason %}<p>{{ row.unknown_reason }} · {{ remedies[row.unknown_reason] }}</p>{% endif %}
+<pre>{{ readable(row.evidence, data.zone) }}</pre>
+{% for value in [row.cause, row.impact, row.action] if value %}<p>{{ value }}</p>{% endfor %}
+{% for command in row.commands %}<pre>{{ command }}</pre>{% endfor %}
+</details>{% endfor %}</details>
+<details><summary>실행한 수집 명령 ({{ report.commands|length }})</summary><pre>{{ report.commands|join('\n') }}</pre></details>
+<details><summary>수집 로그 및 이벤트 원문 (마스킹 적용)</summary>
+{% for name, value in raw.items() %}
+<details><summary>{{ name }}</summary><pre>{{ readable(value, data.zone) }}</pre></details>
+{% endfor %}</details>
 {% endif %}
-<p>요청 {{ report.measurements.requests }}건 · 실행 {{ report.measurements.elapsed_seconds }}초 · 순차 수집</p>
+<p>수집 요청 {{ report.measurements.requests }}건 · {{ report.measurements.elapsed_seconds }}초</p>
 </body></html>

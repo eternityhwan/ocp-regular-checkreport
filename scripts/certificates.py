@@ -4,7 +4,7 @@ import json
 import re
 import socket
 import ssl
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -37,44 +37,88 @@ def fields(a, pem):
     return parsed
 
 
-def emit(a, component, target, value, policy):
+def emit(a, component, target, value, policy, source='current', metadata=None):
     area = 'certificates'
     entries = PEM_CERT.findall(value or '')
     if not entries:
-        a.add(area, component, 'UNKNOWN', '공개 PEM 인증서 필드 없음', target)
+        a.add(area, component, 'UNKNOWN', '공개 PEM 인증서 파싱 실패 또는 필드 없음', target)
+    valid_bundle_members = 0
     for index, pem in enumerate(entries, 1):
         cert = a.read(area, target, lambda: fields(a, pem), store=False)
         if not cert:
             continue
         begin, end = cert['notBefore'], cert['notAfter']
-        days = (end-a.moment).total_seconds()/86400
+        remaining = end - a.moment
+        lifetime = end - begin
+        short = timedelta(0) < lifetime <= timedelta(hours=25)
+        target_id = f'{target} #{index}'
+        serial = cert.get('serial')
+        observations = []
+        for history in a.history:
+            observed = timestamp(history.get('started_at'))
+            if observed and observed < a.moment:
+                for row in history.get('checks', []):
+                    previous = row.get('evidence')
+                    if (row.get('area') == area and row.get('check') == component and row.get('target') == target_id
+                            and isinstance(previous, dict) and previous.get('subject') == cert.get('subject')):
+                        observations.append((observed, previous.get('serial')))
+        previous = max(observations, key=lambda item: item[0]) if observations else None
+        rotation = '미확인'
+        fraction = policy.get('rotation_fraction') if isinstance(policy, dict) else None
         overrides = a.policy['certificate_overrides'].get(component, {})
         warn = overrides.get('warn_days', a.policy['certificate_warn_days'])
-        fail = overrides.get('fail_days', a.policy['certificate_fail_days'])
-        severity = 'FAIL' if days <= fail or begin > a.moment else 'WARN' if days <= warn else 'PASS'
-        match = None
-        previous = None
-        for history in reversed(a.history):
-            for row in history.get('checks', []):
-                if row['area'] == area and row['check'] == component and row['target'] == f'{target} #{index}':
-                    evidence = row['evidence']
-                    if isinstance(evidence, dict) and evidence.get('subject') == cert.get('subject'):
-                        previous = evidence.get('serial')
-                        match = history.get('started_at')
-                        break
-            if match:
-                break
-        serial = cert.get('serial')
-        renewal = ('최근 비교에서 Serial 변경 관측' if previous and previous != serial else
-                   '최근 비교에서 Serial 변화 없음' if previous else '비교 이력 없음')
+        invalid = remaining <= timedelta(0) or begin > a.moment
+        if source == 'bundle' and not invalid:
+            valid_bundle_members += 1
+        if source == 'csr':
+            severity, reason = 'N/A', 'CSR 발급 이력. 현재 사용 여부 미확인'
+            if short:
+                reason += ' · 단기 발급'
+            if ('CN=system:ovn-node:' in cert.get('subject', '') and
+                    (metadata or {}).get('signer') == 'kubernetes.io/kube-apiserver-client'):
+                policy = {'rotation': 'OVN 노드 클라이언트 자동 갱신 구현. 현재 배포 설정 및 적용 증거 미확인',
+                          'reference': POLICIES['ovn_reference']}
+        elif invalid and source == 'current':
+            severity, reason = 'FAIL', '현재 소스의 인증서가 만료되었거나 아직 유효하지 않음'
+        elif invalid and source == 'bundle':
+            severity, reason = 'N/A', 'CA 번들의 유효기간 외 항목. 현재 사용 여부 미확인'
+        elif source == 'configured' or not isinstance(policy, dict) or (short and fraction is None):
+            severity, reason = 'UNKNOWN', '이 인증서 소스의 공식 갱신 정책 미확인'
+        else:
+            due = begin + lifetime * fraction if fraction else None
+            unchanged = previous and serial and previous[1] == serial
+            overdue = (source == 'current' and due and unchanged and previous[0] >= due
+                       and a.moment - previous[0] >= lifetime * 0.05)
+            near = remaining <= (lifetime * 0.1 if short else timedelta(days=warn))
+            if overdue:
+                severity, reason, rotation = 'WARN', '예상 갱신 시점 이후 반복 조회에서 동일 Serial 관측', '지연 의심'
+            elif near and source == 'current':
+                severity, reason = 'WARN', '유효기간 만료 임박'
+            else:
+                severity, reason = 'PASS', '유효기간 내'
+        if previous and previous[1] and previous[1] != serial:
+            rotation = '이전 비교에서 Serial 변경 관측'
         evidence = {**cert, 'notBefore': begin.isoformat(), 'notAfter': end.isoformat(),
-                    'remaining_days': round(days,2), 'policy': policy, 'warn_days': warn, 'fail_days': fail,
-                    'renewal_evidence': renewal, 'previous_checked_at': match, 'scheduled_renewal': 'UNKNOWN',
-                    'rotation_anomaly': 'UNKNOWN (만료 임계치와 갱신 실패는 별개)'}
-        a.add(area, component, severity, evidence, f'{target} #{index}',
-              '유효기간 임계치 초과 또는 아직 유효하지 않음' if severity != 'PASS' else '',
-              '인증 및 TLS 서비스 연결에 영향 가능' if severity != 'PASS' else '',
-              '관리 주체, Operator 상태, 시간 동기화 및 공개 인증서 체인 확인' if severity != 'PASS' else '')
+                    'remaining_days': round(remaining.total_seconds()/86400, 4),
+                    'lifetime_hours': round(lifetime.total_seconds()/3600, 2), 'short_lived': short,
+                    'policy': policy, 'source': source, 'assessment': reason, 'rotation': rotation,
+                    'previous_checked_at': previous[0].isoformat() if previous else None,
+                    **(metadata or {})}
+        a.add(area, component, severity, evidence, target_id, reason,
+              action='공개 인증서 Serial과 담당 Operator 상태, signer/승인 이력, 노드 시각을 대조합니다.'
+              if severity in ('FAIL', 'WARN', 'UNKNOWN') else '',
+              commands=['oc get co', 'oc get csr'] if severity in ('FAIL', 'WARN', 'UNKNOWN') else ())
+
+    if source == 'bundle' and entries and not valid_bundle_members:
+        a.add(area, component + ' 신뢰 번들', 'WARN', '소스에서 현재 유효한 CA 항목을 확인하지 못함', target,
+              action='담당 Operator의 신뢰 번들, 현재 signer 및 노드 시각을 확인합니다.')
+
+
+def documented_policy(a, component):
+    version = '.'.join(str(getattr(a, 'version', '')).split('.')[:2])
+    if version in POLICIES['documented_versions'] and component in POLICIES['policies']:
+        return {**POLICIES['policies'][component], 'reference': POLICIES['reference'].replace('/4.22/', f'/{version}/')}
+    return '공식 갱신 정책 미확인'
 
 
 def tls_leaf(a, host, port):
@@ -89,6 +133,14 @@ def tls_leaf(a, host, port):
             with context.wrap_socket(remote, server_hostname=host) as secured:
                 der = secured.getpeercert(binary_form=True)
         return ssl.DER_cert_to_PEM_cert(der)
+    except ssl.SSLCertVerificationError as exc:
+        if exc.verify_code in (9, 10):
+            a.add('certificates', 'TLS 인증서 유효기간', 'FAIL', '검증된 TLS 연결에서 상대 체인의 유효기간 오류',
+                  f'{host}:{port}', action='엔드포인트 운영자에게 제공 체인과 노드 시각 확인을 요청합니다.')
+            return None
+        raise QueryError('TLS 신뢰 체인 검증 실패') from None
+    except TimeoutError:
+        raise QueryError('조회 시간 초과') from None
     except (OSError, ValueError):
         raise QueryError('TLS 검증 또는 공개 인증서 조회 실패') from None
 
@@ -127,8 +179,10 @@ def approved_kubelet_certs(a):
     from cluster import linux
     from nodes import ssh
 
-    for item in linux(a.nodes):
+    targets = linux(a.nodes)
+    for index, item in enumerate(targets):
         node = named(item)
+        a.progress('certificates', node, index, len(targets))
         if node not in a.ssh_inventory:
             continue
         for component, path in [('Kubelet Client','/var/lib/kubelet/pki/kubelet-client-current.pem'),
@@ -137,20 +191,19 @@ def approved_kubelet_certs(a):
                        "/^-----END CERTIFICATE-----/{p=0}' " + path)
             cert = a.read('certificates', component, lambda: ssh(a, node, command), store=False)
             if cert is not None:
-                emit(a, component, f'{node}:{path}', cert, 'kubelet CSR 및 클러스터 signer 정책 확인')
+                emit(a, component, f'{node}:{path}', cert, documented_policy(a, component))
 
 
 def certificates(a):
     area = 'certificates'
-    verified_policy = any(str(getattr(a, 'version', '')).startswith(version + '.') for version in POLICIES['documented_versions'])
-    sources = [(component, kind, ns, name, field, policy if verified_policy else '버전별 정책 미확인')
-               for component, kind, ns, name, field, policy in POLICIES['defaults']]
+    sources = [(component, kind, ns, name, field, documented_policy(a, component), 'bundle')
+               for component, kind, ns, name, field, _ in POLICIES['defaults']]
     # Only an exact operator-approved lookup is permitted for Secret-backed public certs.
     sources.extend((entry['component'], entry['kind'], entry['namespace'], entry['name'],
-                    entry['field'], '고객사 관리 정책 확인 필요') for entry in a.cert_inventory)
+                    entry['field'], '고객사 관리 정책 확인 필요', 'configured') for entry in a.cert_inventory)
     queried = tls_discovery(a)
     approved_kubelet_certs(a)
-    for component, kind, ns, name, field, policy in sources:
+    for component, kind, ns, name, field, policy, source in sources:
         target = f'{ns}/{name}:{field}'
         if not DNS.fullmatch(ns) or not DNS.fullmatch(name) or not SAFE_FIELD.fullmatch(field) or kind not in ('secret','configmap'):
             a.add(area, component, 'UNKNOWN', '공개 인증서 경로 형식 오류', target)
@@ -169,7 +222,7 @@ def certificates(a):
                     result = base64.b64decode(result, validate=True).decode('ascii')
                 except (ValueError, UnicodeError):
                     result = ''
-            emit(a, component, target, result, policy)
+            emit(a, component, target, result, policy, source)
     for component, ns in POLICIES['candidates']:
         if component.startswith('Kubelet ') and any(ssh_node in {named(item) for item in a.nodes}
                                                    for ssh_node in a.ssh_inventory):
@@ -184,13 +237,21 @@ def certificates(a):
         for csr in items.get('items', []):
             all_types = {item.get('type') for item in csr.get('status', {}).get('conditions', []) if item.get('status') == 'True'}
             cert = csr.get('status', {}).get('certificate')
-            severity = 'WARN' if 'Denied' in all_types or 'Failed' in all_types or not cert else 'PASS'
-            a.add(area, 'CSR', severity, {'conditions': sorted(all_types),
-                  'signer': csr.get('spec', {}).get('signerName'), 'issued': bool(cert)}, named(csr),
-                  action='요청 주체·승인 정책 확인. 승인 또는 갱신 작업은 별도 절차')
+            spec = csr.get('spec', {})
+            details = {'conditions': sorted(all_types), 'signer': spec.get('signerName'), 'issued': bool(cert),
+                       'requested_seconds': spec.get('expirationSeconds'), 'requester': spec.get('username'),
+                       'requested_at': csr.get('metadata', {}).get('creationTimestamp')}
+            a.add(area, 'CSR', 'N/A', details, named(csr), kind='csr',
+                  action='현재 장애와 연관된 요청인지 확인 후 승인자 및 signer 상태를 확인합니다.')
             if cert:
                 try:
                     decoded = base64.b64decode(cert, validate=True).decode('ascii')
                 except (ValueError, UnicodeError):
                     decoded = ''
-                emit(a, 'CSR 발급 인증서', named(csr), decoded, 'CSR 승인자 및 signer 정책에 따름')
+                emit(a, 'CSR 발급 인증서', named(csr), decoded, '발급 이력의 공식 갱신 정책 미확인', 'csr', details)
+    if any(isinstance(row['evidence'], dict) and row['evidence'].get('source') == 'csr'
+           and 'CN=system:ovn-node:' in row['evidence'].get('subject', '') for row in a.rows):
+        a.add(area, 'OVN 노드 클라이언트 현재 인증서', 'UNKNOWN',
+              '현재 로드된 인증서와 OCP 배포의 갱신 설정 미확인', 'openshift-ovn-kubernetes',
+              action='ovnkube-node 인증서 경로와 현재 Serial을 확인하고 CSR 발급 이력 및 노드 로그와 대조합니다.',
+              commands=['oc -n openshift-ovn-kubernetes get daemonset ovnkube-node', 'oc get csr'])

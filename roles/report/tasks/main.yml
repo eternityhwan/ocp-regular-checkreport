@@ -1,6 +1,6 @@
 ---
 - name: Run read-only collectors and write reports
-  ansible.builtin.command:
+  healthcheck_stream:
     argv:
       - "{{ healthcheck_python }}"
       - "{{ playbook_dir }}/scripts/healthcheck.py"
@@ -13,9 +13,3 @@
       - "--fixture={{ healthcheck_fixture }}"
       - "--ssh-inventory={{ healthcheck_ssh_inventory }}"
       - "--cert-inventory={{ healthcheck_cert_inventory }}"
-  register: healthcheck_run
-  changed_when: false
-
-- name: Report destination
-  ansible.builtin.debug:
-    var: healthcheck_run.stdout_lines

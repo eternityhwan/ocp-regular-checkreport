@@ -1,9 +1,9 @@
 """Workload availability, restart deltas and PVC capacity observations."""
-from collections import defaultdict
 from statistics import median
 
 from core import named, timestamp
 from nodes import metric_value
+from incidents import event_incidents
 
 POD_TOP = {
     'CPU 상위 Pod (cores)': 'topk(5, sum by(namespace,pod) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m])))',
@@ -160,14 +160,4 @@ def storage(a):
         a.add(area, 'PVC 사용률', 'WARN' if percent >= a.policy['pvc_warn_percent'] else 'PASS',
               {'percent': round(percent, 2), 'used': used[name], 'capacity': capacity[name], 'trend': trend},
               name, impact='용량 고갈 시 쓰기 실패 가능', action='볼륨 증가 원인 및 확장 조건 확인')
-    events = a.get(area, 'events')
-    if events is not None:
-        related = defaultdict(int)
-        for event in events.get('items', []):
-            reason = event.get('reason', '')
-            if reason in ('FailedAttachVolume', 'FailedMount', 'ProvisioningFailed', 'VolumeResizeFailed'):
-                target = event.get('involvedObject', {})
-                related[(target.get('namespace',''), target.get('name',''), reason)] += event.get('count') or 1
-        for (ns, name, reason), count in related.items():
-            a.add(area, 'CSI 관련 Event', 'WARN', {'reason': reason, 'count': count}, f'{ns}/{name}',
-                  action='CSI 노드/컨트롤러 상태와 VolumeAttachment 이벤트 확인')
+    event_incidents(a, area)

@@ -9,12 +9,15 @@ import re
 import sys
 import time
 import uuid
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from collections import Counter
 from pathlib import Path
 
 from certificates import certificates
 from cluster import cluster, control_plane, network_operators, preflight
-from core import Audit, Transport, now, timestamp
+from core import Audit, Transport, UNKNOWN_ACTIONS, named, now, timestamp
+from presentation import (LABELS, NODE_COLUMNS, SERVICE_COLUMNS, issue_fields, local_time,
+                          readable, terminal, view)
 from nodes import node_logs, node_os
 from workloads import storage, workload
 
@@ -22,8 +25,6 @@ ROOT = Path(__file__).resolve().parents[1]
 AREAS = {'cluster': cluster, 'node_os': node_os, 'node_logs': node_logs,
          'control_plane': control_plane, 'certificates': certificates, 'workload': workload,
          'storage': storage, 'network_operators': network_operators}
-LABELS = ('FAIL', 'WARN', 'UNKNOWN', 'PASS', 'N/A')
-COLORS = dict(zip(LABELS, ('31', '33', '35', '32', '36')))
 COLUMNS = ('area','check','status','target','evidence','cause','impact','action','commands')
 
 
@@ -68,24 +69,6 @@ def cell(value):
     return "'" + text if text.lstrip().startswith(('=', '+', '-', '@')) else text
 
 
-def terminal(report, color=False):
-    summary = report['summary']
-    counts = []
-    for label in LABELS:
-        text = f'{label} {summary.get(label,0)}'
-        counts.append(f'\033[{COLORS[label]}m{text}\033[0m' if color else text)
-    lines = [f'OpenShift Health Check · {report["cluster"]} · {report["started_at"]}', ' | '.join(counts)]
-    for row in [r for r in report['checks'] if r['status'] in ('FAIL','WARN')][:20]:
-        text = f'[{row["status"]}] {row["check"]} {row["target"]}'.strip()
-        lines.append(f'\033[{COLORS[row["status"]]}m{text}\033[0m' if color else text)
-        lines.append('  근거 ' + data_text(row['evidence'])[:240])
-        lines.extend(f'  {label} {row[key]}' for key,label in [('cause','원인 후보'),('impact','영향'),('action','대응')] if row[key])
-    unknown = Counter(row['area'] for row in report['checks'] if row['status'] == 'UNKNOWN')
-    if unknown:
-        lines.append('조회 불가 · ' + ', '.join(f'{k} {v}' for k,v in sorted(unknown.items())))
-    return '\n'.join(lines) + '\n'
-
-
 def write_reports(folder, report, raw):
     folder.mkdir(mode=0o700, parents=True, exist_ok=False)
     (folder/'raw').mkdir(mode=0o700)
@@ -97,8 +80,11 @@ def write_reports(folder, report, raw):
         writer.writerows({key: cell(row[key]) for key in COLUMNS} for row in report['checks'])
     (folder/'summary.txt').write_text(terminal(report), encoding='utf-8')
     template = jinja().get_template('report.html')
-    (folder/'customer.html').write_text(template.render(report=report, detailed=False, data_text=data_text), encoding='utf-8')
-    (folder/'technical.html').write_text(template.render(report=report, detailed=True, data_text=data_text), encoding='utf-8')
+    context = dict(report=report, data=view(report), labels=LABELS, node_columns=NODE_COLUMNS,
+                   service_columns=SERVICE_COLUMNS, issue_fields=issue_fields, readable=readable,
+                   local_time=local_time, remedies=UNKNOWN_ACTIONS)
+    (folder/'customer.html').write_text(template.render(**context, detailed=False), encoding='utf-8')
+    (folder/'technical.html').write_text(template.render(**context, detailed=True, raw=raw), encoding='utf-8')
 
 
 def config(path):
@@ -107,6 +93,7 @@ def config(path):
     if not isinstance(custom, dict) or custom.keys() - base.keys():
         raise ValueError('알 수 없는 설정 키')
     base.update(custom)
+    ZoneInfo(base['timezone'])
     for key, low, high in [('timeout_seconds', 1, 120), ('log_hours', 1, 168), ('log_lines', 1, 20000),
                            ('log_recent_minutes', 1, 240), ('log_repeat_count', 1, 10000),
                            ('max_requests', 1, 5000), ('pvc_forecast_min_days', 1, 60)]:
@@ -161,17 +148,31 @@ def execute(args):
     selected = args.areas.split(',') if args.areas else list(AREAS)
     if set(selected) - {*AREAS, 'preflight'}:
         raise ValueError('지원하지 않는 점검 영역')
+    total = len([area for area in AREAS if area in selected]) + 2
+    completed = 0
+
+    def progress(area, node='', done=0, node_total=0):
+        target = f' · 노드 {node} ({done}/{node_total} 완료)' if node else ''
+        print(f'[진행] {area}{target} · 영역 {completed}/{total} 완료 · {time.monotonic()-start:.1f}초',
+              file=sys.stderr, flush=True)
+
+    a.progress = progress
+    progress('preflight')
     preflight(a)
+    completed += 1
     before = fingerprint(a)
     output_root = Path(args.output).resolve() / ('fixture' if fixture is not None else 'live') / a.cluster
     a.history = history(output_root, a.cluster)
     for area, collector in AREAS.items():
         if area not in selected:
             continue
+        progress(area)
         try:
             collector(a)
         except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
             a.add(area, '수집 데이터 구조', 'UNKNOWN', f'{type(exc).__name__}: 예상한 스키마와 일치하지 않음')
+        completed += 1
+    progress('상태 비교 및 보고서')
     after = fingerprint(a, fresh=True)
     complete = all(item is not None for item in before + after)
     changed = [label for label,b,c in zip(('ClusterVersion','Nodes','ClusterOperators'),before,after)
@@ -180,7 +181,8 @@ def execute(args):
           {'changed': changed, 'complete': complete, 'note': '관측된 상태 변화. 원인 귀속은 하지 않음'})
     report = {'toolkit': (ROOT/'VERSION').read_text().strip(), 'mode': 'fixture' if fixture is not None else 'live',
               'started_at': a.moment.isoformat(), 'cluster': a.cluster, 'ocp_version': getattr(a, 'version', None),
-              'areas': selected, 'summary': dict(Counter(row['status'] for row in a.rows)),
+              'timezone': policy['timezone'], 'nodes': [named(node) for node in a.nodes],
+              'commands': transport.commands, 'areas': selected, 'summary': dict(Counter(row['status'] for row in a.rows)),
               'checks': sorted(a.rows,key=lambda row: LABELS.index(row['status'])),
               'pvc': a.pvc, 'restarts': a.restarts,
               'measurements': {'requests': transport.calls, 'command_http_failures': transport.errors,
@@ -191,7 +193,14 @@ def execute(args):
     folder = output_root / run_name
     write_reports(folder, report, a.raw)
     print(f'Reports: {folder}')
-    print(' '.join(f'{key}={report["summary"].get(key,0)}' for key in LABELS))
+    print(terminal(report, use_color(args)), end='')
+    completed += 1
+    progress('완료')
+
+
+def use_color(args):
+    return 'NO_COLOR' not in os.environ and (args.color == 'always' or
+                                             (args.color == 'auto' and sys.stdout.isatty()))
 
 
 def main():
@@ -200,6 +209,7 @@ def main():
     parser.add_argument('--config', default=ROOT/'vars/policy.json')
     parser.add_argument('--output', default=ROOT/'reports')
     parser.add_argument('--areas')
+    parser.add_argument('--color', choices=('auto', 'always', 'never'), default='auto')
     parser.add_argument('--fixture')
     parser.add_argument('--ssh-inventory')
     parser.add_argument('--cert-inventory')
@@ -208,10 +218,10 @@ def main():
     try:
         if args.show:
             print(terminal(read_json(args.show/'report.json' if args.show.is_dir() else args.show),
-                           sys.stdout.isatty() and 'NO_COLOR' not in os.environ), end='')
+                           use_color(args)), end='')
         else:
             execute(args)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, ZoneInfoNotFoundError) as exc:
         parser.exit(2, f'Health check setup error ({type(exc).__name__}). 입력 파일 및 출력 경로를 확인하세요.\n')
 
 

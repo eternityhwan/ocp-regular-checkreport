@@ -4,6 +4,7 @@ import json
 import os
 import re
 import selectors
+import shlex
 import ssl
 import subprocess
 import time
@@ -66,6 +67,32 @@ def named(item):
     return '/'.join(filter(None, (meta.get('namespace'), meta.get('name'))))
 
 
+UNKNOWN_ACTIONS = {
+    'RBAC 권한 부족': 'oc auth can-i로 대상 리소스와 Namespace의 읽기 권한을 확인합니다.',
+    'API 미지원': 'oc api-resources로 API 제공 여부 및 관련 Operator 설치 상태를 확인합니다.',
+    'SSH 인벤토리 미설정': '승인된 노드의 SSH 인벤토리와 known_hosts를 설정합니다.',
+    '메트릭 미수집': 'Prometheus Targets, scrape 상태와 PromQL 라벨을 확인합니다.',
+    '조회 Timeout': 'API/SSH/모니터링 응답 지연과 연결을 확인한 후 재실행합니다.',
+    '파싱 실패': 'technical.html에서 수집 응답과 스키마 및 클라이언트 버전을 대조합니다.',
+    '추가 근거 필요': 'technical.html의 근거와 대상 상태를 확인해 미확인 범위를 좁힙니다.',
+}
+
+
+def unknown_reason(check, evidence):
+    text = f'{check} {evidence}'.lower()
+    for category, signals in (
+        ('RBAC 권한 부족', ('권한 부족', '접근 권한 no', 'http 403', 'forbidden')),
+        ('API 미지원', ('api 미지원', '발견된 api 없음')),
+        ('SSH 인벤토리 미설정', ('ssh 미승인', 'ssh 인벤토리에 노드 없음')),
+        ('조회 Timeout', ('시간 초과', 'timed out', 'timeout')),
+        ('파싱 실패', ('파싱', '스키마', 'json 해석', '응답 구조', '매핑')),
+        ('메트릭 미수집', ('시계열 없음', '미확인 노드 메트릭', '모니터링 route 접근 불가', 'kubelet scrape')),
+    ):
+        if any(signal in text for signal in signals):
+            return category
+    return '추가 근거 필요'
+
+
 class QueryError(Exception):
     pass
 
@@ -118,6 +145,7 @@ class Transport:
         self.route_hosts = set()
         self.token = None
         self.last_call = 0
+        self.commands = []
 
     def limit(self):
         if self.calls >= self.policy['max_requests']:
@@ -130,6 +158,9 @@ class Transport:
     def run(self, *args, content=None):
         self.limit()
         started = time.monotonic()
+        self.commands.append('SSH 읽기 전용 조회 · ' + redact(args[-1]) if args[0] == 'ssh' else
+                             'oc whoami -t [출력 미저장]' if args == ('oc', 'whoami', '-t') else
+                             redact(shlex.join(args)))
         try:
             if self.fixture is not None:
                 key = ' '.join(args)
@@ -144,6 +175,8 @@ class Transport:
                 error = stderr.lower()
                 reason = ('권한 부족' if 'forbidden' in error or 'permission denied' in error else
                           '인증 실패' if 'unauthorized' in error else
+                          'API 미지원' if "the server doesn't have a resource type" in error else
+                          '명령 시간 초과' if 'timed out' in error else
                           '리소스 없음' if 'notfound' in error or 'not found' in error else
                           f'종료 코드 {code}')
                 raise QueryError(reason)
@@ -198,6 +231,7 @@ class Transport:
     def http(self, route, path, params=None):
         self.limit()
         started = time.monotonic()
+        self.commands.append(redact('GET ' + route + path + (' ' + str((params or {}).get('query')) if params else '')))
         try:
             if urlsplit(route).hostname not in self.route_hosts or not route.startswith('https://'):
                 raise QueryError('검증된 모니터링 Route 없음')
@@ -222,7 +256,14 @@ class Transport:
         except HTTPError as exc:
             self.errors += 1
             raise QueryError(f'HTTP {exc.code}') from None
-        except (OSError, URLError, ValueError):
+        except (TimeoutError, URLError) as exc:
+            self.errors += 1
+            reason = getattr(exc, 'reason', exc)
+            raise QueryError('조회 시간 초과' if isinstance(reason, TimeoutError) else 'TLS 또는 연결 실패') from None
+        except ValueError:
+            self.errors += 1
+            raise QueryError('JSON 해석 실패') from None
+        except OSError:
             self.errors += 1
             raise QueryError('TLS, 연결 또는 응답 해석 실패') from None
         finally:
@@ -254,9 +295,11 @@ class Audit:
         self.history = []
         self.pvc = []
         self.restarts = {}
+        self.progress = lambda *args: None
 
-    def add(self, area, check, status, evidence, target='', cause='', impact='', action='', commands=()):
-        self.rows.append(redact(dict(area=area, check=check, status=status, evidence=evidence,
+    def add(self, area, check, status, evidence, target='', cause='', impact='', action='', commands=(), kind='check'):
+        self.rows.append(redact(dict(kind=kind, unknown_reason=unknown_reason(check, evidence) if status == 'UNKNOWN' else '',
+                                     area=area, check=check, status=status, evidence=evidence,
                                      target=target, cause=cause, impact=impact, action=action, commands=commands)))
 
     def read(self, area, name, query, store=True):

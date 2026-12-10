@@ -21,7 +21,10 @@ PromQL 전체 표현은 `scripts/nodes.py`, `scripts/cluster.py`, `scripts/workl
 
 - 직접 `etcdctl member list` 또는 `alarm list`를 실행하는 기능은 없습니다. 멤버별 시계열과 ETCD Pod를 출력합니다.
 - ETCD Peer/Serving/Client/Metric 리프, Scheduler/Controller Manager, Machine Config Server 및 개별 로깅 인증서는 공개 필드가 기본 매핑에 없으면 승인된 소스를 지정해야 합니다. TLS 접속은 공개 리프만 보여줍니다. ConfigMap/PEM 소스는 다중 PEM을 지원합니다. 커스텀 Ingress와 모든 Static Pod의 인증서를 자동으로 열거하지 않습니다.
-- 공식 갱신 주체를 확인할 수 있는 매핑을 기록하지만, 미래 갱신일과 갱신 실패는 임의로 계산하지 않습니다.
+- CSR 발급 이력은 현재 사용 여부와 무관하므로 만료 여부를 상세 정보에만 기록합니다. 현재 소스의 만료·유효 시작 전 인증서는 FAIL입니다. CA 번들에서는 교체 중 공존할 수 있는 개별 CA와 번들 전체를 따로 판정합니다.
+- 알려진 자동 갱신 인증서에서 기대 갱신 구간을 지난 이후 동일 Serial이 반복 관측되면 갱신 지연 의심으로 표시합니다. 만료 임박은 별도로 표시합니다. 공식 정책이 확인되지 않은 현재 소스는 UNKNOWN입니다.
+- OVN 노드 클라이언트 CSR은 signer와 인증서 Subject로 식별합니다. OCP 4.22 브랜치에 단기 자동 갱신 구현이 있지만 실제 배포에 적용된 설정과 로드된 인증서를 확인하려면 추가 증거가 필요합니다. [OCP 4.22 OVN 소스](https://github.com/openshift/ovn-kubernetes/blob/release-4.22/go-controller/pkg/config/config.go)
+- NFS FailedMount는 NFS 오류 메시지에 서버와 Export가 함께 나타날 때 해당 조합으로 묶습니다. 최근 이벤트와 준비되지 않은 현재 Pod가 함께 관측되면 지속 의심으로 표시합니다. 대상이 교체·삭제되었거나 현재 Ready인 경우 과거 이벤트로 표시합니다.
 - 순차 요청 수와 경과 시간 계측은 지원합니다. 실제 API 서버의 CPU, 메모리 및 요청 부하는 현장에서 별도로 검증해야 합니다.
 
-참고 자료: [OpenShift 인증서 유형과 정책](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/security_and_compliance/certificate-types-and-descriptions), [모니터링 읽기 API](https://docs.redhat.com/en/documentation/monitoring_stack_for_red_hat_openshift/4.18/html/accessing_metrics/accessing-metrics-as-an-administrator), [oc node-logs 구현](https://github.com/openshift/oc/blob/main/pkg/cli/admin/node/logs.go).
+참고 자료: [OpenShift 인증서 유형과 정책](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/security_and_compliance/certificate-types-and-descriptions), [모니터링 읽기 API](https://docs.redhat.com/en/documentation/monitoring_stack_for_red_hat_openshift/4.18/html/accessing_metrics/accessing-metrics-as-an-administrator), [oc node-logs 구현](https://github.com/openshift/oc/blob/main/pkg/cli/admin/node/logs.go).

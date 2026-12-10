@@ -1,5 +1,6 @@
 """API discovery, cluster health, control-plane and optional operator checks."""
-from core import named, QueryError, timestamp
+from core import named, QueryError
+from incidents import event_incidents
 
 
 def conditions(item):
@@ -122,30 +123,7 @@ def cluster(a):
         a.add(area, 'MachineConfig 적용', 'FAIL' if state == 'Degraded' else
               'UNKNOWN' if not current or not desired else 'PASS' if current == desired and state == 'Done' else 'WARN',
               {'current': current, 'desired': desired, 'state': state}, named(node))
-    events = a.get(area, 'events')
-    if events is not None:
-        grouped = {}
-        for event in events.get('items', []):
-            if event.get('type') != 'Warning':
-                continue
-            target = event.get('involvedObject', {})
-            key = (target.get('namespace'), target.get('name'), event.get('reason'))
-            stamp = event.get('lastTimestamp') or event.get('series', {}).get('lastObservedTime') or event.get('eventTime')
-            if key not in grouped:
-                grouped[key] = {'count': 0, 'last': '', 'message': ''}
-            record = grouped[key]
-            record['count'] += event.get('series', {}).get('count') or event.get('count') or 1
-            if stamp and stamp >= record['last']:
-                record.update(last=stamp, message=event.get('message', ''))
-        if not grouped:
-            a.add(area, 'Warning Events', 'PASS', '조회 범위 내 Warning Event 없음')
-        from datetime import timedelta
-        recent_limit = a.moment - timedelta(hours=a.policy['log_hours'])
-        for (ns, name, reason), evidence in sorted(grouped.items(), key=lambda item: item[1]['last'], reverse=True)[:100]:
-            last = timestamp(evidence['last'])
-            level = 'UNKNOWN' if last is None else 'WARN' if last >= recent_limit else 'PASS'
-            a.add(area, 'Warning Event ' + str(reason), level, evidence, '/'.join(filter(None, (ns, name))),
-                  impact='이력 기반 신호. 현재 장애 여부는 확인 필요', action='리소스 상태 및 이벤트 최신성을 확인')
+    event_incidents(a, area)
     alert_route = a.read(area, 'Alertmanager Route', lambda: a.transport.route('alertmanager-main', 'openshift-monitoring'),
                          store=False)
     if alert_route:

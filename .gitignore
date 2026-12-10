@@ -21,3 +21,5 @@ pull-secret*
 /vars/*local*
 /vars/*ssh*
 !/inventory/localhost.ini
+
+/.pre-v0.2-source.tar.gz

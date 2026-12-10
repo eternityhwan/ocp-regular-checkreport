@@ -151,8 +151,10 @@ def node_os(a):
                     (label == 'NTP sync' and value == 0) or (label == 'OOM count' and value > 0))
             state = ('WARN' if warn else 'UNKNOWN' if label == 'Kubelet scrape' and value == 0 else 'PASS')
             a.add(area, label, state, value, node + ('/' + labels['device'] if labels.get('device') else ''))
-    for item in linux(a.nodes):
+    targets = linux(a.nodes)
+    for index, item in enumerate(targets):
         node = named(item)
+        a.progress(area, node, index, len(targets))
         if node in a.ssh_inventory:
             text = a.read(area, node+' OS SSH', lambda: ssh(a, node, SSH_OS), store=False)
             if text is not None:
@@ -232,8 +234,10 @@ def node_logs(a):
     help_text = a.read(area, 'node-logs 옵션', lambda: a.transport.oc('adm', 'node-logs', '--help'), store=False) or ''
     hours = a.policy['log_hours']
     lines = a.policy['log_lines']
-    for node in linux(a.nodes):
+    targets = linux(a.nodes)
+    for index, node in enumerate(targets):
         name = named(node)
+        a.progress(area, name, index, len(targets))
         for service in ('kubelet', 'crio', 'kernel'):
             output = None
             source = 'oc adm node-logs'

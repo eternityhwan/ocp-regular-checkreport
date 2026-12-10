@@ -1,4 +1,5 @@
 {
+  "timezone": "Asia/Seoul",
   "timeout_seconds": 12,
   "log_hours": 24,
   "log_lines": 3000,

@@ -1,20 +1,136 @@
 {
-  "reference": "https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/security_and_compliance/certificate-types-and-descriptions",
-  "documented_versions": ["4.18"],
+  "reference": "https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/security_and_compliance/certificate-types-and-descriptions",
+  "ovn_reference": "https://github.com/openshift/ovn-kubernetes/blob/release-4.22/go-controller/pkg/config/config.go",
+  "documented_versions": [
+    "4.18",
+    "4.22"
+  ],
   "defaults": [
-    ["ETCD Signer", "configmap", "openshift-etcd", "etcd-ca-bundle", "ca-bundle.crt", "플랫폼 관리, signer 경고 및 인증서 상태 교차 확인"],
-    ["ETCD Metric Signer", "configmap", "openshift-etcd", "etcd-metric-ca-bundle", "ca-bundle.crt", "플랫폼 관리"],
-    ["Kubelet Signer", "configmap", "openshift-kube-apiserver-operator", "kubelet-serving-ca", "ca-bundle.crt", "플랫폼 관리"],
-    ["Service CA", "configmap", "openshift-service-ca", "signing-cabundle", "ca-bundle.crt", "Service CA Operator 관리, 사용자 제공 인증서는 별도 확인"],
-    ["Kube API Server", "configmap", "openshift-config-managed", "kube-apiserver-server-ca", "ca-bundle.crt", "플랫폼 관리 CA, 실제 리프 인증서는 별도 확인"]
+    [
+      "ETCD Signer",
+      "configmap",
+      "openshift-etcd",
+      "etcd-ca-bundle",
+      "ca-bundle.crt",
+      "플랫폼 관리, signer 경고 및 인증서 상태 교차 확인"
+    ],
+    [
+      "ETCD Metric Signer",
+      "configmap",
+      "openshift-etcd",
+      "etcd-metric-ca-bundle",
+      "ca-bundle.crt",
+      "플랫폼 관리"
+    ],
+    [
+      "Kubelet Signer",
+      "configmap",
+      "openshift-kube-apiserver-operator",
+      "kubelet-serving-ca",
+      "ca-bundle.crt",
+      "플랫폼 관리"
+    ],
+    [
+      "Service CA",
+      "configmap",
+      "openshift-service-ca",
+      "signing-cabundle",
+      "ca-bundle.crt",
+      "Service CA Operator 관리, 사용자 제공 인증서는 별도 확인"
+    ],
+    [
+      "Kube API Server",
+      "configmap",
+      "openshift-config-managed",
+      "kube-apiserver-server-ca",
+      "ca-bundle.crt",
+      "플랫폼 관리 CA, 실제 리프 인증서는 별도 확인"
+    ]
   ],
   "candidates": [
-    ["ETCD Peer", "openshift-etcd"], ["ETCD Serving", "openshift-etcd"],
-    ["ETCD Client", "openshift-kube-apiserver"], ["ETCD Metric", "openshift-etcd"],
-    ["Kube API Server", "openshift-kube-apiserver"], ["Kubelet Client", "node"],
-    ["Kubelet Serving", "node"], ["Kube Controller Manager", "openshift-kube-controller-manager"],
-    ["Kube Scheduler", "openshift-kube-scheduler"], ["Ingress Router", "openshift-ingress"],
-    ["OAuth", "openshift-authentication"], ["Machine Config Server", "openshift-machine-config-operator"],
-    ["Monitoring", "openshift-monitoring"], ["Logging", "openshift-logging"]
-  ]
+    [
+      "ETCD Peer",
+      "openshift-etcd"
+    ],
+    [
+      "ETCD Serving",
+      "openshift-etcd"
+    ],
+    [
+      "ETCD Client",
+      "openshift-kube-apiserver"
+    ],
+    [
+      "ETCD Metric",
+      "openshift-etcd"
+    ],
+    [
+      "Kube API Server",
+      "openshift-kube-apiserver"
+    ],
+    [
+      "Kubelet Client",
+      "node"
+    ],
+    [
+      "Kubelet Serving",
+      "node"
+    ],
+    [
+      "Kube Controller Manager",
+      "openshift-kube-controller-manager"
+    ],
+    [
+      "Kube Scheduler",
+      "openshift-kube-scheduler"
+    ],
+    [
+      "Ingress Router",
+      "openshift-ingress"
+    ],
+    [
+      "OAuth",
+      "openshift-authentication"
+    ],
+    [
+      "Machine Config Server",
+      "openshift-machine-config-operator"
+    ],
+    [
+      "Monitoring",
+      "openshift-monitoring"
+    ],
+    [
+      "Logging",
+      "openshift-logging"
+    ]
+  ],
+  "policies": {
+    "ETCD Signer": {
+      "lifetime": "10년",
+      "rotation": "시스템 자동 갱신"
+    },
+    "ETCD Metric Signer": {
+      "lifetime": "개별 인증서 참조",
+      "rotation": "만료 경보 확인 및 필요 시 운영자 갱신"
+    },
+    "Kubelet Client": {
+      "lifetime": "1년",
+      "rotation": "수명 약 80%에서 자동 갱신",
+      "rotation_fraction": 0.8
+    },
+    "Kubelet Serving": {
+      "lifetime": "1년",
+      "rotation": "수명 약 80%에서 자동 갱신",
+      "rotation_fraction": 0.8
+    },
+    "Service CA": {
+      "lifetime": "26개월",
+      "rotation": "잔여 13개월 미만에 자동 갱신"
+    },
+    "Kube API Server": {
+      "lifetime": "개별 인증서 참조",
+      "rotation": "플랫폼 관리 CA 자동 갱신"
+    }
+  }
 }

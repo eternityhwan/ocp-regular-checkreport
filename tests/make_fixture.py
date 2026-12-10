@@ -36,8 +36,8 @@ def build(fault=False):
     commands = {
         'python3 --version': 'Python 3.9.25',
         'ansible-playbook --version': 'ansible-playbook [core 2.14.18]',
-        'oc version --client -o json': {'clientVersion':{'gitVersion':'4.18.0-fixture'}},
-        'oc version -o json': {'openshiftVersion':'4.18.0'},
+        'oc version --client -o json': {'clientVersion':{'gitVersion':'4.22.9-fixture'}},
+        'oc version -o json': {'openshiftVersion':'4.22.9'},
         'oc config current-context': 'fixture',
         'oc whoami': 'fixture-observer',
         'oc auth can-i list nodes --all-namespaces': 'yes',
@@ -67,7 +67,7 @@ def build(fault=False):
                          'machineconfiguration.openshift.io/desiredConfig':'rendered-fixture',
                          'machineconfiguration.openshift.io/state':'Done'})])
     put('clusterversions.config.openshift.io', obj('version', {'conditions':conditions(Available='True',Progressing='False'),
-        'desired':{'version':'4.18.0'}, 'history':[{'version':'4.18.0','state':'Completed'}]},
+        'desired':{'version':'4.22.9'}, 'history':[{'version':'4.22.9','state':'Completed'}]},
         {'clusterID':'synthetic-fixture-2030'}), 'version')
     put('clusteroperators.config.openshift.io', [obj('network', {'conditions':conditions(Available='True',Degraded='False')}),
         obj('ingress', {'conditions':conditions(Available='False' if fault else 'True',
@@ -91,10 +91,23 @@ def build(fault=False):
               ns=ns,uid='fixture-app-uid'),
              obj('completed-fixture-job', {'phase':'Succeeded'}, ns=ns),
              obj('alleged-error-text', {'phase':'Running','conditions':conditions(Ready='True')}, ns=ns)]
+    if fault:
+        pods.extend([
+            obj('second-pod', {'phase': 'Pending'}, ns='other-project', uid='second-uid',
+                ownerReferences=[{'kind': 'StatefulSet', 'name': 'fixture-db', 'controller': True}]),
+            obj('old-pod', ready, ns=ns, uid='old-current-uid'),
+        ])
     put('pods -A', pods)
-    event = {'type':'Warning','reason':'FailedMount','message':'fixture volume unavailable <script>alert(1)</script>',
-             'count':4,'lastTimestamp':'2030-01-02T11:55:00Z','involvedObject':{'namespace':ns,'name':app}}
-    put('events -A', [event] if fault else [])
+    event = {'type':'Warning','reason':'FailedMount',
+             'message':'mount.nfs: access denied mounting nfs.fixture.invalid:/shared <script>alert(1)</script>',
+             'count':4,'lastTimestamp':'2030-01-02T11:55:00Z','firstTimestamp':'2030-01-02T11:50:00Z',
+             'metadata': {'uid': 'event-1'},
+             'involvedObject':{'namespace':ns,'name':app, 'uid':'fixture-app-uid', 'kind':'Pod'}}
+    second = {**event, 'count':3, 'metadata':{'uid':'event-2'},
+              'involvedObject':{'namespace':'other-project','name':'second-pod','uid':'second-uid','kind':'Pod'}}
+    past = {**event, 'message':event['message'].replace('/shared', '/separate'), 'metadata':{'uid':'event-3'},
+            'involvedObject':{'namespace':ns,'name':'old-pod','uid':'old-replaced-uid','kind':'Pod'}}
+    put('events -A', [event, event, second, past] if fault else [])
     for resource in ('deployments.apps','statefulsets.apps','daemonsets.apps'):
         put(resource+' -A',[obj(app,{'availableReplicas':0 if fault else 1,'numberAvailable':1,
               'desiredNumberScheduled':1,'observedGeneration':1},{'replicas':1},ns,generation=1)])

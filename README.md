@@ -1,6 +1,6 @@
-# OpenShift Universal Health Check Toolkit V1.0
+# OpenShift Universal Health Check Toolkit
 
-Bastion에서 OpenShift 상태를 순차 조회하고 한국어 정기점검 보고서를 생성합니다. 검증 범위는 Ansible Core 2.14.18, Python 3.9.25, Jinja2 3.1.2, OpenSSL 3.5.5 및 OCP 4.18 형태의 합성 데이터입니다. 실제 클러스터에서 검증된 OCP 버전은 없습니다. OCP 4.18 문서는 탐색과 정책 해석의 출발점입니다.
+Bastion에서 OpenShift 상태를 순차 조회하고 한국어 정기점검 보고서를 생성합니다. 이번 변경은 OCP 4.22.9 형태의 합성 데이터로 검증했습니다. 변경 적용 후 실제 클러스터 재검증은 별도로 수행해야 합니다.
 
 ## 빠른 실행
 
@@ -36,8 +36,9 @@ scripts/show-report /path/from/ansible/output
 
 `reports/<live|fixture>/<클러스터-ID-해시>/<실행 시각>/`에 생성합니다.
 
-- `summary.txt`는 텍스트 요약입니다. `scripts/show-report`로 컬러 요약을 출력할 수 있습니다.
-- `customer.html`은 이상 항목과 조회 불가를 중심으로 작성합니다. `technical.html`은 상세 판정·근거·확인 명령을 포함합니다.
+- 플레이북은 영역과 노드별 진행 상태를 표시한 뒤 9개 섹션의 요약을 출력합니다. `summary.txt`에서도 같은 요약을 확인할 수 있습니다. `scripts/show-report`는 TTY에서 컬러를 사용하며 `NO_COLOR`로 끌 수 있습니다.
+- 표시 시간대는 기본 `Asia/Seoul`이며 정책 JSON의 `timezone`에 IANA 시간대 이름을 설정해 바꿀 수 있습니다.
+- `customer.html`은 종합 상태, 노드 자원, 컴포넌트, 주요 장애와 조치 권고를 보여줍니다. `technical.html`에서는 인증서, 명령, 근거, UNKNOWN 원인, 마스킹한 로그와 과거 이벤트를 펼쳐볼 수 있습니다. 두 HTML은 오프라인에서 열립니다.
 - `report.csv`와 `report.json`은 비교 및 후처리용입니다. `raw/observations.masked.json`은 마스킹한 로그와 허용된 점검 관측값입니다. API·Secret 응답 전체는 저장하지 않습니다.
 - 요청 수·경과 시간·수집 전후의 ClusterVersion, Node, ClusterOperator 상태 지문 비교를 기록합니다. 비교는 관측된 변화만 표시합니다.
 
