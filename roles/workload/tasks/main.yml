@@ -1,0 +1,4 @@
+---
+- name: Select workload checks
+  ansible.builtin.set_fact:
+    healthcheck_areas: "{{ (healthcheck_areas | default([])) + ['workload'] }}"

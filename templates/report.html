@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenShift Health Check</title>
+<style>
+body{font:15px/1.55 system-ui,sans-serif;color:#172554;margin:24px auto;padding:0 12px;max-width:1200px}
+h1,h2,h3{margin-bottom:8px} table{border-collapse:collapse;width:100%;margin-bottom:20px}
+th,td{text-align:left;vertical-align:top;border:1px solid #cbd5e1;padding:8px;overflow-wrap:anywhere}
+.FAIL{color:#991b1b;background:#fee2e2}.WARN{color:#854d0e;background:#fef3c7}
+.PASS{color:#166534;background:#dcfce7}.UNKNOWN,.NA{color:#475569;background:#e2e8f0}
+small,summary{color:#475569}code{overflow-wrap:anywhere}
+</style></head><body>
+<h1>OpenShift {{ '상세 기술 분석' if detailed else '정기점검 결과' }}</h1>
+<p>클러스터 {{ report.cluster }} · {{ report.started_at }} (UTC) · {{ report.ocp_version or 'OCP 버전 조회 불가' }}</p>
+{% if report.mode == 'fixture' %}<p><strong>가상 데이터로 생성한 예시입니다.</strong></p>{% endif %}
+<table><tr>{% for status in ['FAIL','WARN','UNKNOWN','PASS','N/A'] %}<th class="{{ status|replace('/','') }}">{{ status }}</th>{% endfor %}</tr>
+<tr>{% for status in ['FAIL','WARN','UNKNOWN','PASS','N/A'] %}<td>{{ report.summary.get(status,0) }}</td>{% endfor %}</tr></table>
+<p>조회 불가(UNKNOWN)는 확인이 필요한 항목입니다. 이전 실행 {{ report.comparison.previous or '없음' }}.</p>
+<h2>{{ '점검 세부 결과' if detailed else '주요 이상 항목' }}</h2>
+{% set rows = report.checks if detailed else report.checks|selectattr('status','in',['FAIL','WARN'])|list %}
+{% if rows %}
+<table><thead><tr><th>상태</th><th>항목 / 대상</th><th>판단 근거</th><th>원인 후보 및 대응</th></tr></thead><tbody>
+{% for row in rows %}
+<tr><td class="{{ row.status|replace('/','') }}">{{ row.status }}</td>
+<td><strong>{{ row.check }}</strong><br><small>{{ row.area }} · {{ row.target }}</small></td>
+<td>{{ data_text(row.evidence) }}</td>
+<td>{% if row.cause %}원인 후보 · {{ row.cause }}<br>{% endif %}
+{% if row.impact %}잠재 영향 · {{ row.impact }}<br>{% endif %}
+{% if row.action %}확인 및 대응 · {{ row.action }}<br>{% endif %}
+{% if detailed %}{% for cmd in row.commands %}<code>{{ cmd }}</code><br>{% endfor %}{% endif %}</td></tr>
+{% endfor %}</tbody></table>
+{% else %}<p>조회 범위에서 WARN·FAIL 항목이 분류되지 않았습니다.</p>{% endif %}
+{% if not detailed %}
+<details><summary>조회 불가 항목</summary><ul>
+{% for row in report.checks|selectattr('status','equalto','UNKNOWN') %}
+<li>{{ row.check }} {{ row.target }} · {{ data_text(row.evidence) }}</li>
+{% endfor %}</ul></details>
+{% endif %}
+<p>요청 {{ report.measurements.requests }}건 · 실행 {{ report.measurements.elapsed_seconds }}초 · 순차 수집</p>
+</body></html>

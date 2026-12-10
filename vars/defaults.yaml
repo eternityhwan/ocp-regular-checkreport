@@ -1,0 +1,7 @@
+---
+healthcheck_python: "{{ ansible_playbook_python }}"
+healthcheck_output: "{{ playbook_dir }}/reports"
+healthcheck_config: "{{ playbook_dir }}/vars/policy.json"
+healthcheck_fixture: ""
+healthcheck_ssh_inventory: ""
+healthcheck_cert_inventory: ""

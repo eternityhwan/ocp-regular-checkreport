@@ -1,0 +1,21 @@
+{
+  "timeout_seconds": 12,
+  "log_hours": 24,
+  "log_lines": 3000,
+  "log_recent_minutes": 30,
+  "log_repeat_count": 3,
+  "max_requests": 500,
+  "request_interval_seconds": 0.12,
+  "cpu_warn_percent": 85,
+  "memory_warn_percent": 85,
+  "filesystem_warn_percent": 85,
+  "inode_warn_percent": 85,
+  "etcd_db_warn_bytes": 6442450944,
+  "etcd_commit_warn_seconds": 0.025,
+  "pvc_warn_percent": 80,
+  "pvc_forecast_min_days": 3,
+  "certificate_warn_days": 30,
+  "certificate_fail_days": 7,
+  "certificate_overrides": {},
+  "monitoring_ca_file": ""
+}

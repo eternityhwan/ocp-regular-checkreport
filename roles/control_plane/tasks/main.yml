@@ -1,0 +1,4 @@
+---
+- name: Select control_plane checks
+  ansible.builtin.set_fact:
+    healthcheck_areas: "{{ (healthcheck_areas | default([])) + ['control_plane'] }}"

@@ -1,0 +1,4 @@
+---
+- name: Select node_logs checks
+  ansible.builtin.set_fact:
+    healthcheck_areas: "{{ (healthcheck_areas | default([])) + ['node_logs'] }}"

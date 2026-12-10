@@ -1,0 +1,21 @@
+---
+- name: Run read-only collectors and write reports
+  ansible.builtin.command:
+    argv:
+      - "{{ healthcheck_python }}"
+      - "{{ playbook_dir }}/scripts/healthcheck.py"
+      - --areas
+      - "{{ healthcheck_areas | default(['preflight']) | join(',') }}"
+      - --output
+      - "{{ healthcheck_output }}"
+      - --config
+      - "{{ healthcheck_config }}"
+      - "--fixture={{ healthcheck_fixture }}"
+      - "--ssh-inventory={{ healthcheck_ssh_inventory }}"
+      - "--cert-inventory={{ healthcheck_cert_inventory }}"
+  register: healthcheck_run
+  changed_when: false
+
+- name: Report destination
+  ansible.builtin.debug:
+    var: healthcheck_run.stdout_lines

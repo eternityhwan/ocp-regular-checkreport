@@ -1,0 +1,13 @@
+[
+  ["Runtime timeout", "context deadline exceeded|runtime.*timed? out|rpc error.*DeadlineExceeded", "CRI-O 지연 또는 노드 자원 압박", "컨테이너 생성·종료 지연", "CPU·메모리 및 CRI-O 상태와 같은 시간대를 비교"],
+  ["PLEG", "pleg.*not healthy|pleg.*relist.*fail", "CRI-O 응답 지연 또는 런타임 장애", "Pod 상태 갱신 지연", "CRI-O와 kubelet 로그의 같은 시각 동시 오류 확인"],
+  ["Node status", "error updating node status|failed to update node status", "API 연결 또는 인증 이상", "Node 상태 갱신 지연", "Node Ready, API readyz 및 시간 동기화 확인"],
+  ["Image pull", "imagepullbackoff|errimagepull|failed to pull image", "레지스트리 접근·인증 또는 이미지 참조 이상", "새 Pod 기동 지연", "Pod Events, 레지스트리 및 미러 설정 확인"],
+  ["CNI", "cni.*(?:error|fail)|networkplugin.*failed|failed to setup network", "CNI 또는 인터페이스 구성 이상", "새 Pod 네트워크 구성 실패 가능", "해당 노드 CNI Pod와 Network Operator 확인"],
+  ["Sandbox", "failed to (?:create|run).*sandbox|failedcreatepodsandbox", "런타임 또는 CNI 이상", "Pod 샌드박스 생성 실패 가능", "관련 Pod Events와 CRI-O·CNI 로그 확인"],
+  ["Volume mount", "failedmount|mountvolume.*(?:fail|error)|unable to attach or mount", "스토리지·CSI 연결 또는 권한 이상", "볼륨을 사용하는 Pod 기동 지연", "PVC, VolumeAttachment 및 CSI 이벤트 확인"],
+  ["TLS/x509", "x509:|tls handshake error|certificate (?:has expired|verify failed)", "신뢰 체인·인증서 만료·시간 오차", "API 또는 서비스 연결 실패 가능", "발급자, 유효기간, 노드 시각과 실패한 대상 확인"],
+  ["OOM/Eviction", "oomkiller|oom-kill|out of memory|killed process|evict(?:ion|ing).*pod", "메모리 또는 디스크 압박", "프로세스 종료 또는 Pod 축출", "노드 자원 압박과 Pod 재시작 시각 확인"],
+  ["Kernel I/O", "i/o error|buffer i/o|blk_update_request|nvme.*(?:reset|timeout)", "디스크 또는 컨트롤러 이상", "파일시스템과 스토리지 I/O 지연", "커널 로그와 장치 상태의 같은 시간대 확인"],
+  ["Service restart", "starting (?:kubelet|cri-o)|started (?:kubelet|cri-o)|scheduled restart job|main process exited", "서비스 실행 상태 변경", "재시작 중 일시적인 서비스 지연 가능", "재시작 사유와 노드 유지보수 이력 확인"]
+]

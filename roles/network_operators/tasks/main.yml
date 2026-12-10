@@ -1,0 +1,4 @@
+---
+- name: Select network_operators checks
+  ansible.builtin.set_fact:
+    healthcheck_areas: "{{ (healthcheck_areas | default([])) + ['network_operators'] }}"

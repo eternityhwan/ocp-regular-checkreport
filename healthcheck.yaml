@@ -1,0 +1,17 @@
+---
+- name: OpenShift regular health check
+  hosts: healthcheck
+  gather_facts: false
+  vars_files:
+    - vars/defaults.yaml
+  roles:
+    - {role: preflight, tags: [always]}
+    - {role: cluster, tags: [cluster]}
+    - {role: node_os, tags: [node_os]}
+    - {role: node_logs, tags: [node_logs]}
+    - {role: control_plane, tags: [control_plane]}
+    - {role: certificates, tags: [certificates]}
+    - {role: workload, tags: [workload]}
+    - {role: storage, tags: [storage]}
+    - {role: network_operators, tags: [network_operators]}
+    - {role: report, tags: [always]}
